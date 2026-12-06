@@ -2,6 +2,10 @@
 
 An autonomous AI agent that performs real data scientist tasks — just give it a query in natural language and let it handle analysis, visualization, and insights generation.
 
+> **🔴 Live demo:** <https://data-scientist-1ly9.onrender.com>  
+> **Try without login:** <https://data-scientist-1ly9.onrender.com/use>  
+> Free Render instance — first load can take 30–60 seconds while it wakes up.
+
 ![Python](https://img.shields.io/badge/Python-3.8%2B-blue?logo=python)
 ![LangChain](https://img.shields.io/badge/LangChain-Agents-green)
 ![Google%20Colab](https://img.shields.io/badge/Google_Colab-Free-orange)
