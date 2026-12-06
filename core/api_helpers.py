@@ -11,7 +11,7 @@ def api_forecast():
     series = data.get('series') or data.get('historical') or []
     try:
         periods = int(data.get('periods', 3))
-    except:
+    except (TypeError, ValueError):
         periods = 3
     if not isinstance(series, list) or len(series) < 3:
         return jsonify({"error": "Provide 'series' as a list of at least 3 numeric historical values."}), 400

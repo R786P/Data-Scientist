@@ -37,8 +37,8 @@ except Exception as _ske:
     print(f"sklearn partial load: {_ske}")
 from werkzeug.utils import secure_filename
 from flask_login import (LoginManager, login_user,
-                         logout_user, current_user)
-# Note: login_required is overridden below to allow guest access
+                         logout_user, current_user,
+                         login_required as flask_login_required)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from core.database import (engine, Base, SessionLocal, UserQuery, UserDataset, UserChart,
@@ -50,6 +50,8 @@ from core.auth import (User, create_default_admin,
                        create_session_token, validate_session_token,
                        invalidate_session, get_user_plan, set_user_plan)
 from core.agent import DataScienceAgent
+from core.config import allow_guest_mode, get_secret_key
+from core.paths import temp_path
 from utils.email import send_report_email
 from utils.pdf_generator import generate_pdf_report
 
@@ -60,7 +62,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__, template_folder='templates', static_folder='static')
-app.secret_key = os.getenv("SECRET_KEY", "super-secret-key-change-this!")
+app.secret_key = get_secret_key()
 
 # ── GUEST MODE ──────────────────────────────────────────────────
 # Allow anyone to use DS Agent without registration!
@@ -97,13 +99,15 @@ def guest_allowed(f):
         return f(*args, **kwargs)
     return decorated
 
-# Override login_required to allow guests
+# Guest mode is opt-in outside development; production requires login by default
 def login_required(f):
-    """Modified login_required — guests allowed too!"""
-    @_wraps(f)
-    def decorated(*args, **kwargs):
-        return f(*args, **kwargs)
-    return decorated
+    """Protect a route unless guest mode is explicitly enabled."""
+    if allow_guest_mode():
+        @_wraps(f)
+        def guest_view(*args, **kwargs):
+            return f(*args, **kwargs)
+        return guest_view
+    return flask_login_required(f)
 
 def get_guest_id():
     """Get or create persistent guest ID from session"""
@@ -194,7 +198,7 @@ def track_guest_query(query_text='', feature=''):
         logger.error(f"track_guest_query error: {e}")
 
 
-UPLOAD_DIR = '/tmp/uploads' if os.path.exists('/tmp') else '.'
+UPLOAD_DIR = temp_path('uploads')
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 app.config['UPLOAD_FOLDER'] = UPLOAD_DIR
 app.config['MAX_CONTENT_LENGTH'] = 510 * 1024 * 1024  # 510MB for chunked uploads
@@ -1266,7 +1270,7 @@ def clear_charts():
 
 @app.route('/plot.png')
 def plot_png():
-    plot_path = '/tmp/plot.png' if os.path.exists('/tmp/plot.png') else os.path.join('static', 'plot.png')
+    plot_path = temp_path('plot.png') if os.path.exists(temp_path('plot.png')) else os.path.join('static', 'plot.png')
     if not os.path.exists(plot_path): return jsonify({'error': 'Plot nahi bana abhi tak'}), 404
     return send_file(plot_path, mimetype='image/png')
 
@@ -1298,7 +1302,7 @@ def dashboard_png():
         if not current_user.is_admin:
             plan = get_user_plan(current_user.id)
             if plan != "pro": return jsonify({"error": "PRO_REQUIRED"}), 403
-    dash_path = '/tmp/dashboard.png' if os.path.exists('/tmp/dashboard.png') else os.path.join('static', 'dashboard.png')
+    dash_path = temp_path('dashboard.png') if os.path.exists(temp_path('dashboard.png')) else os.path.join('static', 'dashboard.png')
     if not os.path.exists(dash_path): return jsonify({'error': 'Dashboard nahi bana abhi tak'}), 404
     return send_file(dash_path, mimetype='image/png')
 
@@ -2101,11 +2105,6 @@ def sql_join():
 @login_required
 def notebook():
     return render_template('notebook.html')
-
-
-if __name__ == '__main__':
-    port = int(os.environ.get('PORT', 10000))
-    app.run(host='0.0.0.0', port=port)
 
 
 # ════════════════════════════════════════════════════════════════
@@ -6891,7 +6890,7 @@ def etl_pipeline():
         
         # LOAD — save to temp
         elapsed = round(_time.time()-start_time, 2)
-        out_path = f'/tmp/etl_output_{int(_time.time())}'
+        out_path = temp_path(f'etl_output_{int(_time.time())}')
         
         if target_format == 'csv':
             out_file = out_path + '.csv'; df.to_csv(out_file, index=False)
@@ -13611,7 +13610,7 @@ def health_full_check():
 
         # ── File System ──────────────────────────────────────
         def check_tmp():
-            test_path = '/tmp/health_test.txt'
+            test_path = temp_path('health_test.txt')
             open(test_path,'w').write('test'); os.remove(test_path)
         check('Tmp Write','FileSystem', check_tmp)
 
@@ -15501,17 +15500,17 @@ def chart_builder_build():
         buf.seek(0)
         chart_b64 = base64.b64encode(buf.read()).decode()
 
-        # Save to /tmp/plot.png for download
+        # Save plot.png in the temp directory for download
         import os
-        plot_path = '/tmp/plot.png'
+        plot_path = temp_path('plot.png')
         with open(plot_path, 'wb') as f:
             f.write(base64.b64decode(chart_b64))
 
         # Save numbered version
         import glob
-        existing = glob.glob('/tmp/plot_*.png')
+        existing = glob.glob(temp_path('plot_*.png'))
         chart_num = len(existing) + 1
-        numbered_path = f'/tmp/plot_{chart_num}.png'
+        numbered_path = temp_path(f'plot_{chart_num}.png')
         with open(numbered_path, 'wb') as f:
             f.write(base64.b64decode(chart_b64))
 
@@ -16940,7 +16939,7 @@ def video_generate_mp4():
         final = concatenate_videoclips(clips, method='compose')
 
         # Save to temp - unique filename
-        out_path = f'/tmp/video_{int(_t.time())}.mp4'
+        out_path = temp_path(f'video_{int(_t.time())}.mp4')
         final.write_videofile(out_path, fps=10, codec='libx264',
                              audio=False, logger=None,
                              ffmpeg_params=['-crf','38','-preset','ultrafast',
@@ -16956,7 +16955,7 @@ def video_generate_mp4():
         # Always use download URL - avoid JSON truncation
         import uuid as _uuid
         vid_id = str(_uuid.uuid4())[:8]
-        vid_store = f'/tmp/vid_{vid_id}.mp4'
+        vid_store = temp_path(f'vid_{vid_id}.mp4')
         import shutil as _sh
         _sh.copy(out_path, vid_store)
         os.remove(out_path)
@@ -17010,7 +17009,7 @@ def video_download(vid_id):
     import re as _re
     if not _re.match(r'^[a-f0-9]{8}$', vid_id):
         return jsonify({'error': 'Invalid video ID'}), 400
-    vid_path = f'/tmp/vid_{vid_id}.mp4'
+    vid_path = temp_path(f'vid_{vid_id}.mp4')
     if not os.path.exists(vid_path):
         return jsonify({'error': 'Video expired or not found'}), 404
     return send_file(vid_path, as_attachment=True,
@@ -20938,4 +20937,9 @@ def realtime_fetch():
 
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 10000))
+    app.run(host='0.0.0.0', port=port)
 

@@ -4,6 +4,7 @@ Trained models must be saved as .pkl files in models/ folder
 Workflow: Train on Colab → Save .pkl → Load here for inference
 """
 
+import logging
 import os
 import pickle
 import joblib
@@ -11,6 +12,8 @@ import pandas as pd
 import numpy as np
 from typing import Dict, List, Union, Optional
 from .stats import StatisticalTests
+
+logger = logging.getLogger(__name__)
 
 class MLModels:
     """All-in-one ML engine for inference (no training on server)"""
@@ -33,41 +36,41 @@ class MLModels:
             sales_path = os.path.join(self.models_dir, 'sales_model.pkl')
             if os.path.exists(sales_path):
                 self.models['sales_forecast'] = joblib.load(sales_path)
-                print("✅ Sales forecast model loaded")
+                logger.info("✅ Sales forecast model loaded")
                 loaded_count += 1
             
             # Churn prediction model (Random Forest)
             churn_path = os.path.join(self.models_dir, 'churn_model.pkl')
             if os.path.exists(churn_path):
                 self.models['churn_predictor'] = joblib.load(churn_path)
-                print("✅ Churn predictor model loaded")
+                logger.info("✅ Churn predictor model loaded")
                 loaded_count += 1
             
             # Customer segmentation model (K-Means)
             seg_path = os.path.join(self.models_dir, 'segmentation_model.pkl')
             if os.path.exists(seg_path):
                 self.models['segmentation'] = joblib.load(seg_path)
-                print("✅ Customer segmentation model loaded")
+                logger.info("✅ Customer segmentation model loaded")
                 loaded_count += 1
             
             # Outlier detection model (Isolation Forest)
             outlier_path = os.path.join(self.models_dir, 'outlier_detector.pkl')
             if os.path.exists(outlier_path):
                 self.models['outlier_detector'] = joblib.load(outlier_path)
-                print("✅ Outlier detector model loaded")
+                logger.info("✅ Outlier detector model loaded")
                 loaded_count += 1
             
             if loaded_count == 0:
-                print("⚠️ No pre-trained models found in models/ folder")
-                print("💡 Train models on Colab → Save as .pkl → Upload to GitHub/models/")
-                print("✅ Using rule-based fallbacks for all predictions")
+                logger.warning("⚠️ No pre-trained models found in models/ folder")
+                logger.info("💡 Train models on Colab → Save as .pkl → Upload to GitHub/models/")
+                logger.info("✅ Using rule-based fallbacks for all predictions")
             else:
-                print(f"✅ {loaded_count} model(s) loaded successfully")
+                logger.info(f"✅ {loaded_count} model(s) loaded successfully")
                 
         except Exception as e:
             # ✅ FIX 3: NEVER raise hardcoded "123" error - log and continue gracefully
-            print(f"⚠️ Error loading models: {str(e)}")
-            print("✅ Continuing with rule-based fallback methods")
+            logger.warning(f"⚠️ Error loading models: {str(e)}")
+            logger.info("✅ Continuing with rule-based fallback methods")
             # DO NOT raise exception - allow agent to work with fallbacks
     
     # ============ 1. SALES FORECASTING (Regression) ============
@@ -229,7 +232,9 @@ class MLModels:
                 return {"error": "Need at least 3 historical values for forecasting"}
             
             if use_statsmodels:
-                model = SimpleExpSmoothing(historical_values)
+                model = SimpleExpSmoothing(
+                    historical_values, initialization_method="estimated"
+                )
                 fit = model.fit(smoothing_level=0.6, optimized=False)
                 forecast = fit.forecast(periods)
             else:

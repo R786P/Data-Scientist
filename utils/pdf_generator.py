@@ -2,7 +2,11 @@ from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image
 from reportlab.lib.styles import getSampleStyleSheet
 from datetime import datetime
+import logging
 import os
+
+logger = logging.getLogger(__name__)
+
 
 def generate_pdf_report(filename, user_email, insights, plot_path=None):
     try:
@@ -39,6 +43,6 @@ def generate_pdf_report(filename, user_email, insights, plot_path=None):
         
         doc.build(story)
         return True
-    except Exception as e:
-        print(f"❌ PDF Generation Error: {e}")
+    except Exception:
+        logger.exception("PDF generation error")
         return False

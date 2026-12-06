@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import pandas as pd
@@ -9,6 +10,9 @@ import seaborn as sns
 from datetime import datetime
 from core.database import SessionLocal, UserQuery
 from core.ml import MLModels
+from core.paths import get_temp_dir, temp_path
+
+logger = logging.getLogger(__name__)
 
 try:
     from langchain_groq import ChatGroq
@@ -45,10 +49,10 @@ class DataScienceAgent:
                     max_tokens=500,
                     timeout=15
                 )
-                print("✅ AI Mode: ON")
+                logger.info("AI Mode: ON")
             except Exception as e:
                 self.llm = None
-                print(f"⚠️ AI Mode: OFF (API Key issue: {e})")
+                logger.warning("AI Mode: OFF (API key issue: %s)", e)
         else:
             self.llm = None
 
@@ -74,7 +78,7 @@ class DataScienceAgent:
                         llm, self.df, verbose=False, allow_dangerous_code=True
                     )
                 except Exception as e:
-                    print(f"⚠️ AI Agent init failed: {e}")
+                    logger.warning("AI Agent init failed: %s", e)
 
             # Save dataset to DB (keep last 5)
             try:
@@ -94,7 +98,7 @@ class DataScienceAgent:
                 ))
                 _db.commit(); _db.close()
             except Exception as _de:
-                print(f"⚠️ Dataset DB save: {_de}")
+                logger.warning("Dataset DB save failed: %s", _de)
 
             eda_report = self._generate_auto_eda()
             return f"✅ Loaded {len(self.df)} rows × {len(self.df.columns)} columns\n\n{eda_report}"
@@ -201,11 +205,11 @@ class DataScienceAgent:
 
             # Multiple charts support - numbered
             import glob
-            existing = glob.glob('/tmp/plot_*.png')
+            existing = glob.glob(temp_path('plot_*.png'))
             chart_num = len(existing) + 1
-            plot_path = f'/tmp/plot_{chart_num}.png'
+            plot_path = temp_path(f'plot_{chart_num}.png')
             # Also save as latest for backward compat
-            latest_path = '/tmp/plot.png'
+            latest_path = temp_path('plot.png')
 
             if "bar" in plot_type.lower() or "histogram" in plot_type.lower():
                 # Smart: use requested column if given, else best auto-detect
@@ -218,7 +222,7 @@ class DataScienceAgent:
                         ax.set_title(f'Distribution of {hist_col}', fontsize=14, fontweight='bold')
                         ax.set_xlabel(hist_col); ax.set_ylabel('Frequency')
                 elif use_col and use_col in self.df.columns:
-                    if self.df[use_col].dtype == object:
+                    if not pd.api.types.is_numeric_dtype(self.df[use_col]):
                         # Categorical column → value counts bar
                         counts = self.df[use_col].value_counts().head(10)
                         bars = ax.bar(range(len(counts)), counts.values,
@@ -320,7 +324,10 @@ class DataScienceAgent:
                 axes[0, 1].set_title(f'{col} Distribution', fontsize=12, fontweight='bold')
             if num_cols and len(num_cols) > 1:
                 data = [self.df[col].dropna().values for col in num_cols[:4]]
-                axes[1, 0].boxplot(data, labels=num_cols[:4], patch_artist=True, boxprops=dict(facecolor='#FF6B6B', color='#FF6B6B'))
+                axes[1, 0].boxplot(data, patch_artist=True,
+                                   boxprops=dict(facecolor='#FF6B6B', color='#FF6B6B'))
+                axes[1, 0].set_xticks(range(1, len(num_cols[:4]) + 1))
+                axes[1, 0].set_xticklabels(num_cols[:4])
                 axes[1, 0].set_title('Variable Comparison', fontsize=12, fontweight='bold')
             if len(num_cols) >= 2:
                 corr_matrix = self.df[num_cols[:6]].corr()
@@ -328,7 +335,7 @@ class DataScienceAgent:
                 axes[1, 1].set_title('Correlation Matrix', fontsize=12, fontweight='bold')
                 plt.colorbar(im, ax=axes[1, 1])
             plt.tight_layout()
-            plt.savefig('/tmp/dashboard.png', dpi=72, bbox_inches='tight')
+            plt.savefig(temp_path('dashboard.png'), dpi=72, bbox_inches='tight')
             plt.close()
             return "✅ Dashboard ready! View at: /dashboard.png"
         except Exception as e:
@@ -353,7 +360,7 @@ class DataScienceAgent:
         if self.df is None:
             return "⚠️ Load data first"
         try:
-            filepath = f"/tmp/{filename}"
+            filepath = temp_path(filename)
             with pd.ExcelWriter(filepath, engine='openpyxl') as writer:
                 self.df.to_excel(writer, sheet_name='Raw Data', index=False)
                 self.df.describe().to_excel(writer, sheet_name='Summary Stats')
@@ -367,7 +374,7 @@ class DataScienceAgent:
         if self.df is None:
             return "⚠️ Load data first"
         try:
-            filepath = f"/tmp/{filename}"
+            filepath = temp_path(filename)
             self.df.to_csv(filepath, index=False, encoding='utf-8-sig')
             return f"✅ CSV ready!\n\n📱 **Opens in Excel/Google Sheets!**"
         except Exception as e:
@@ -377,7 +384,7 @@ class DataScienceAgent:
         if self.df is None:
             return "⚠️ Load data first"
         try:
-            filepath = f"/tmp/{filename}"
+            filepath = temp_path(filename)
             html_content = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -451,8 +458,8 @@ Rules:
                     db.add(UserQuery(query_text=f"[AI MODE] {user_message}", response_text=ai_reply, user_id=user_id))
                     db.commit()
                     db.close()
-                except:
-                    pass
+                except Exception:
+                    logger.debug("Failed to persist query", exc_info=True)
             return ai_reply
         except Exception as e:
             return f"⚠️ AI Mode error: {str(e)}\n\nNormal mode mein switch karo."
@@ -606,8 +613,8 @@ Rules:
                     db.add(UserQuery(query_text=f"CODE: {code}", response_text=output, user_id=user_id))
                     db.commit()
                     db.close()
-                except:
-                    pass
+                except Exception:
+                    logger.debug("Failed to persist query", exc_info=True)
             return output
         except Exception as e:
             error_msg = f"❌ Code Error: {str(e)}"
