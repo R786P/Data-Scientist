@@ -51,7 +51,6 @@ jobs:
   lint:
     name: Lint (advisory)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -61,7 +60,8 @@ jobs:
       - name: Install ruff
         run: pip install ruff
       - name: Run baseline ruff checks
-        run: ruff check core utils tests scripts
+        # Advisory: print findings but never fail the check (legacy code base).
+        run: ruff check core utils tests scripts --exit-zero
 
   audit:
     name: Dependency audit (advisory)
